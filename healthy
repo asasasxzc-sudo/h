@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ym Healthy - 智能AI饮食助手</title>
+    
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide-react"></script>
+    <script type="importmap">
+    {
+      "imports": {
+        "@google/generative-ai": "https://esm.run/@google/generative-ai"
+      }
+    }
+    </script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+        
+        :root {
+            --avocado: #84CC16;
+            --soft-white: #F7FBEF;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--soft-white);
+            overscroll-behavior-y: contain;
+            user-select: none;
+        }
+
+        .glass {
+            background: rgba(255, 255, 255, 0.7);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+        }
+
+        .shutter-btn {
+            box-shadow: 0 0 0 4px white, 0 0 0 8px var(--avocado);
+        }
+
+        .tab-bar-safe {
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+        
+        .fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import { GoogleGenerativeAI } from "@google/generative-ai";
+        const { useState, useEffect, useRef, useMemo } = React;
+        const { 
+            Camera, History, Settings, Plus, X, Trash2, 
+            ChevronRight, Info, Utensils, Zap, Target, CheckCircle2 
+        } = lucide;
+
+        // --- 核心组件 ---
+
+        const App = () => {
+            const [view, setView] = useState('camera'); // camera, history, settings
+            const [apiKey, setApiKey] = useState(localStorage.getItem('gemini_api_key') || '');
+            const [logs, setLogs] = useState(JSON.parse(localStorage.getItem('silk_kcal_logs') || '[]'));
+            const [userProfile, setUserProfile] = useState(JSON.parse(localStorage.getItem('user_profile') || '{"goal":"maintain", "dailyTarget": 2000}'));
+            const [isAnalyzing, setIsAnalyzing] = useState(false);
+            const [analysisResult, setAnalysisResult] = useState(null);
+            const [capturedImage, setCapturedImage] = useState(null);
+            const [showOnboarding, setShowOnboarding] = useState(!localStorage.getItem('onboarding_done'));
+            const [selectedMealType, setSelectedMealType] = useState('lunch');
+            const [showDailyReport, setShowDailyReport] = useState(null);
+
+            // 持久化存储
+            useEffect(() => {
+                localStorage.setItem('silk_kcal_logs', JSON.stringify(logs));
+                localStorage.setItem('user_profile', JSON.stringify(userProfile));
+            }, [logs, userProfile]);
+
+            // --- Gemini API 调用逻辑 ---
+            const analyzeFoodImage = async (base64Image) => {
+                if (!apiKey) {
+                    alert("请先在设置中输入 Gemini API Key");
+                    setView('settings');
+                    return;
+                }
+                setIsAnalyzing(true);
+                try {
+                    const genAI = AIzaSyAqEdq3pOr7BEKCKP1b83FK43Y0vjlJzN4;
+                    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+
+                    const prompt = "Analyze this image. Identify the food items. Return a JSON object with fields: foodName (string), calories (integer), protein (string, e.g., '20g'), carbs (string), fat (string), explanation (short sentence). Do not use Markdown formatting in the response, just raw JSON.";
+                    
+                    const result = await model.generateContent([
+                        prompt,
+                        { inlineData: { data: base64Image.split(',')[1], mimeType: "image/jpeg" } }
+                    ]);
+                    
+                    const response = await result.response;
+                    const text = response.text();
+                    // 简单清理可能存在的 Markdown 代码块标签
+                    const cleanJson = text.replace(/```json|```/g, "");
+                    setAnalysisResult(JSON.parse(cleanJson));
+                } catch (error) {
+                    console.error("AI Analysis Error:", error);
+                    alert("识别失败: " + (error.message.includes("429") ? "API额度耗尽" : "网络错误"));
+                    setCapturedImage(null);
+                } finally {
+                    setIsAnalyzing(false);
+                }
+            };
+
+            const handleCapture = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        setCapturedImage(reader.result);
+                        analyzeFoodImage(reader.result);
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const saveLog = () => {
+                const newEntry = {
+                    ...analysisResult,
+                    id: Date.now(),
+                    date: new Date().toLocaleDateString(),
+                    mealType: selectedMealType,
+                    image: capturedImage
+                };
+                setLogs([newEntry, ...logs]);
+                setAnalysisResult(null);
+                setCapturedImage(null);
+            };
+
+            const deleteLogs = () => {
+                if(confirm("确定清空所有记录吗？")) setLogs([]);
+            };
+
+            // 分组逻辑
+            const groupedLogs = useMemo(() => {
+                const groups = {};
+                logs.forEach(log => {
+                    if (!groups[log.date]) groups[log.date] = [];
+                    groups[log.date].push(log);
+                });
+                return groups;
+            }, [logs]);
+
+            // 日分析逻辑
+            const analyzeDailyStatus = (dateLogs) => {
+                const totalKcal = dateLogs.reduce((acc, curr) => acc + curr.calories, 0);
+                const hasB = dateLogs.some(l => l.mealType === 'breakfast');
+                const hasL = dateLogs.some(l => l.mealType === 'lunch');
+                const hasD = dateLogs.some(l => l.mealType === 'dinner');
+                
+                const status = totalKcal > userProfile.dailyTarget ? "超标" : "达标";
+                let advice = "";
+                if (userProfile.goal === 'lose') advice = totalKcal > userProfile.dailyTarget ? "今日摄入偏高，建议增加有氧运动。" : "控制得很好，请继续保持！";
+                else advice = totalKcal < userProfile.dailyTarget ? "热量摄入不足，不利于肌肉修复。" : "摄入充足，适合训练。";
+
+                return { totalKcal, hasFullDay: hasB && hasL && hasD, advice, status };
+            };
+
+            return (
+                <div className="max-w-md mx-auto h-screen flex flex-col relative overflow-hidden bg-[#F7FBEF]">
+                    {/* 头部导航 */}
+                    <header className="p-4 flex justify-between items-center z-10">
+                        <h1 className="text-2xl font-bold text-lime-800">Silk Kcal</h1>
+                        <button onClick={() => setView('settings')} className="p-2 bg-white/50 rounded-full glass">
+                            <Settings size={20} className="text-lime-700" />
+                        </button>
+                    </header>
+
+                    {/* 主视图 */}
+                    <main className="flex-1 overflow-y-auto px-4 pb-24">
+                        {view === 'camera' && (
+                            <div className="h-full flex flex-col items-center justify-center space-y-8">
+                                <div className="relative w-full aspect-[3/4] rounded-3xl overflow-hidden shadow-2xl bg-black flex items-center justify-center">
+                                    {capturedImage ? (
+                                        <img src={capturedImage} className="w-full h-full object-cover" />
+                                    ) : (
+                                        <div className="text-white/40 text-center p-8">
+                                            <Camera size={64} className="mx-auto mb-4 opacity-20" />
+                                            <p>准备记录你的健康一餐</p>
+                                        </div>
+                                    )}
+                                    
+                                    {isAnalyzing && (
+                                        <div className="absolute inset-0 bg-black/40 flex flex-col items-center justify-center text-white glass">
+                                            <div className="w-12 h-12 border-4 border-lime-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+                                            <p className="font-medium">Gemini 正在识别...</p>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {!isAnalyzing && !analysisResult && (
+                                    <label className="shutter-btn w-20 h-20 bg-white rounded-full flex items-center justify-center cursor-pointer active:scale-90 transition-transform">
+                                        <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleCapture} />
+                                        <div className="w-16 h-16 bg-lime-500 rounded-full flex items-center justify-center text-white">
+                                            <Plus size={32} />
+                                        </div>
+                                    </label>
+                                )}
+                            </div>
+                        )}
+
+                        {view === 'history' && (
+                            <div className="space-y-6 pt-2">
+                                {Object.entries(groupedLogs).map(([date, dayLogs]) => {
+                                    const analysis = analyzeDailyStatus(dayLogs);
+                                    return (
+                                        <div key={date} className="bg-white/60 rounded-3xl p-4 glass fade-in shadow-sm">
+                                            <div className="flex justify-between items-center mb-4 border-b border-lime-100 pb-2">
+                                                <h3 className="font-bold text-lime-900">{date === new Date().toLocaleDateString() ? "今天" : date}</h3>
+                                                <span className="text-sm font-semibold bg-lime-100 text-lime-700 px-3 py-1 rounded-full">
+                                                    {analysis.totalKcal} / {userProfile.dailyTarget} kcal
+                                                </span>
+                                            </div>
+                                            
+                                            {/* 按早中晚排序展示 */}
+                                            {['breakfast', 'lunch', 'dinner', 'snack'].map(type => {
+                                                const meal = dayLogs.filter(l => l.mealType === type);
+                                                return meal.map(item => (
+                                                    <div key={item.id} className="flex items-center space-y-2 mb-3 last:mb-0" onClick={() => alert(JSON.stringify(item, null, 2))}>
+                                                        <div className="w-12 h-12 rounded-xl overflow-hidden mr-3 bg-gray-100">
+                                                            <img src={item.image} className="w-full h-full object-cover" />
+                                                        </div>
+                                                        <div className="flex-1">
+                                                            <div className="flex justify-between">
+                                                                <span className="text-xs text-lime-600 font-bold uppercase">{
+                                                                    type === 'breakfast' ? '早餐' : type === 'lunch' ? '午餐' : type === 'dinner' ? '晚餐' : '加餐'
+                                                                }</span>
+                                                            </div>
+                                                            <p className="font-semibold text-gray-800">{item.foodName}</p>
+                                                        </div>
+                                                        <div className="text-right">
+                                                            <p className="font-bold text-lime-600">{item.calories} kcal</p>
+                                                        </div>
+                                                    </div>
+                                                ));
+                                            })}
+
+                                            {analysis.hasFullDay && (
+                                                <button 
+                                                    onClick={() => setShowDailyReport({date, ...analysis})}
+                                                    className="w-full mt-4 py-2 bg-lime-500 text-white rounded-xl font-bold flex items-center justify-center gap-2"
+                                                >
+                                                    <Zap size={16} /> 分析今日饮食
+                                                </button>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                                {logs.length === 0 && <p className="text-center text-gray-400 mt-20">尚无饮食记录</p>}
+                            </div>
+                        )}
+
+                        {view === 'settings' && (
+                            <div className="space-y-6 pt-2 fade-in">
+                                <section className="space-y-4">
+                                    <h3 className="font-bold text-gray-700">API 配置</h3>
+                                    <input 
+                                        type="password" 
+                                        value={apiKey} 
+                                        onChange={(e) => {setApiKey(e.target.value); localStorage.setItem('gemini_api_key', e.target.value);}}
+                                        placeholder="输入 Gemini API Key" 
+                                        className="w-full p-4 rounded-2xl border-none glass focus:ring-2 ring-lime-400 outline-none"
+                                    />
+                                </section>
+
+                                <section className="space-y-4">
+                                    <h3 className="font-bold text-gray-700">个人目标</h3>
+                                    <div className="flex gap-2">
+                                        {['lose', 'maintain', 'gain'].map(g => (
+                                            <button 
+                                                key={g}
+                                                onClick={() => setUserProfile({...userProfile, goal: g})}
+                                                className={`flex-1 py-3 rounded-2xl font-medium transition-all ${userProfile.goal === g ? 'bg-lime-500 text-white shadow-lg shadow-lime-200' : 'bg-white glass text-gray-500'}`}
+                                            >
+                                                {g === 'lose' ? '减肥' : g === 'maintain' ? '保持' : '增肌'}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="bg-white p-4 rounded-2xl glass">
+                                        <p className="text-sm text-gray-500 mb-2">每日卡路里目标</p>
+                                        <input 
+                                            type="number" 
+                                            value={userProfile.dailyTarget}
+                                            onChange={(e) => setUserProfile({...userProfile, dailyTarget: parseInt(e.target.value)})}
+                                            className="text-2xl font-bold text-lime-600 bg-transparent outline-none w-full"
+                                        />
+                                    </div>
+                                </section>
+
+                                <section>
+                                    <button onClick={deleteLogs} className="w-full p-4 flex items-center justify-center gap-2 text-red-500 font-bold bg-red-50 rounded-2xl">
+                                        <Trash2 size={20} /> 清空所有历史数据
+                                    </button>
+                                </section>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* 结果弹出卡片 */}
+                    {analysisResult && (
+                        <div className="fixed inset-0 z-50 flex items-end justify-center px-4 pb-10 bg-black/20 animate-in slide-in-from-bottom">
+                            <div className="w-full max-w-sm glass rounded-[2.5rem] p-6 shadow-2xl relative">
+                                <button onClick={() => {setAnalysisResult(null); setCapturedImage(null);}} className="absolute top-4 right-4 p-2 bg-gray-100 rounded-full">
+                                    <X size={16} />
+                                </button>
+                                
+                                <div className="text-center mb-6">
+                                    <p className="text-lime-600 font-bold uppercase tracking-widest text-xs mb-1">识别成功</p>
+                                    <h2 className="text-3xl font-bold text-gray-800">{analysisResult.foodName}</h2>
+                                    <div className="text-4xl font-black text-lime-500 mt-2">{analysisResult.calories} <span className="text-lg font-normal">kcal</span></div>
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-3 mb-6">
+                                    <NutrientBox label="蛋白质" value={analysisResult.protein} color="bg-orange-400" />
+                                    <NutrientBox label="碳水" value={analysisResult.carbs} color="bg-blue-400" />
+                                    <NutrientBox label="脂肪" value={analysisResult.fat} color="bg-yellow-400" />
+                                </div>
+
+                                <p className="text-gray-500 text-sm mb-6 italic leading-relaxed">“{analysisResult.explanation}”</p>
+
+                                <div className="flex gap-3 mb-4 overflow-x-auto py-1">
+                                    {['breakfast', 'lunch', 'dinner', 'snack'].map(type => (
+                                        <button 
+                                            key={type}
+                                            onClick={() => setSelectedMealType(type)}
+                                            className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${selectedMealType === type ? 'bg-lime-500 text-white' : 'bg-gray-100 text-gray-400'}`}
+                                        >
+                                            {type === 'breakfast' ? '早餐' : type === 'lunch' ? '午餐' : type === 'dinner' ? '晚餐' : '加餐'}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <button onClick={saveLog} className="w-full py-4 bg-lime-500 text-white rounded-2xl font-bold shadow-lg shadow-lime-200 active:scale-95 transition-transform">
+                                    确认并记录
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 日报弹出 */}
+                    {showDailyReport && (
+                        <div className="fixed inset-0 z-[60] flex items-center justify-center p-6 bg-black/60 backdrop-blur-sm">
+                            <div className="w-full max-w-sm glass rounded-[2.5rem] p-8 text-center">
+                                <CheckCircle2 size={48} className="text-lime-500 mx-auto mb-4" />
+                                <h3 className="text-2xl font-bold mb-2">{showDailyReport.date} 报告</h3>
+                                <div className="text-5xl font-black text-lime-600 mb-4">{showDailyReport.totalKcal}</div>
+                                <p className="text-gray-600 mb-6">{showDailyReport.advice}</p>
+                                <button onClick={() => setShowDailyReport(null)} className="w-full py-4 bg-lime-500 text-white rounded-2xl font-bold">我知道了</button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 底部 Tab */}
+                    <nav className="fixed bottom-0 left-0 right-0 glass border-t border-white/50 px-6 pt-3 tab-bar-safe">
+                        <div className="flex justify-between items-center max-w-md mx-auto">
+                            <TabItem active={view === 'camera'} icon={<Camera />} label="相机" onClick={() => setView('camera')} />
+                            <TabItem active={view === 'history'} icon={<History />} label="历史" onClick={() => setView('history')} />
+                            <TabItem active={view === 'settings'} icon={<Settings />} label="设置" onClick={() => setView('settings')} />
+                        </div>
+                    </nav>
+
+                    {/* 引导页 */}
+                    {showOnboarding && (
+                        <div className="fixed inset-0 z-[100] bg-lime-500 p-8 flex flex-col justify-between text-white">
+                            <div className="pt-20">
+                                <h1 className="text-6xl font-black mb-4">Silk Kcal</h1>
+                                <p className="text-xl opacity-90 leading-relaxed">极致简单的智能饮食追踪。<br/>拍照、识别、保持健康。</p>
+                            </div>
+                            <div className="space-y-4">
+                                <div className="flex gap-4 items-center">
+                                    <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center"><Camera size={24}/></div>
+                                    <p className="font-medium">1. 拍照瞬间识别食物成分</p>
+                                </div>
+                                <div className="flex gap-4 items-center">
+                                    <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center"><Zap size={24}/></div>
+                                    <p className="font-medium">2. AI 生成个性化饮食建议</p>
+                                </div>
+                                <button 
+                                    onClick={() => {setShowOnboarding(false); localStorage.setItem('onboarding_done', 'true');}}
+                                    className="w-full py-5 bg-white text-lime-600 rounded-[2rem] font-black text-xl shadow-xl"
+                                >
+                                    开启我的健康之旅
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const NutrientBox = ({ label, value, color }) => (
+            <div className="bg-white/50 p-3 rounded-2xl text-center shadow-sm">
+                <p className="text-[10px] text-gray-400 font-bold uppercase mb-1">{label}</p>
+                <p className="font-bold text-gray-800">{value}</p>
+                <div className={`h-1.5 w-full mt-2 rounded-full bg-gray-100 overflow-hidden`}>
+                    <div className={`h-full ${color}`} style={{width: '60%'}}></div>
+                </div>
+            </div>
+        );
+
+        const TabItem = ({ active, icon, label, onClick }) => (
+            <button onClick={onClick} className={`flex flex-col items-center p-2 transition-all ${active ? 'text-lime-600 scale-110' : 'text-gray-400'}`}>
+                {React.cloneElement(icon, { size: 24, strokeWidth: active ? 2.5 : 2 })}
+                <span className="text-[10px] font-bold mt-1 uppercase tracking-tighter">{label}</span>
+            </button>
+        );
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
