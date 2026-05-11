@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>云茗荟·茶豆统计工具</title>
+    <style>
+        body { font-family: 'PingFang SC', sans-serif; background: #fdfaf5; color: #4a3c31; padding: 20px; }
+        .container { max-width: 600px; margin: auto; background: #fff; padding: 25px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid #e8e1d5; }
+        h2 { text-align: center; color: #8c6239; border-bottom: 2px solid #d4a373; padding-bottom: 10px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { padding: 12px; border-bottom: 1px solid #eee; text-align: center; }
+        input[type="number"] { width: 70px; padding: 5px; border: 1px solid #ccc; border-radius: 4px; }
+        .btn { cursor: pointer; padding: 8px 15px; border: none; border-radius: 5px; transition: 0.3s; margin: 5px; }
+        .btn-add { background: #8c6239; color: white; }
+        .btn-export { background: #2d5a27; color: white; width: 100%; margin-top: 20px; font-size: 16px; }
+        .btn:hover { opacity: 0.8; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>🍃 云茗荟·茶豆实时榜单</h2>
+    <table id="scoreTable">
+        <thead>
+            <tr>
+                <th>玩家/客户</th>
+                <th>当前茶豆</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><input type="text" value="玩家1" style="width:80px;border:none;background:none;font-weight:bold;"></td>
+                <td class="score">1000</td>
+                <td>
+                    <input type="number" class="change-val" placeholder="变动值">
+                    <button class="btn btn-add" onclick="update(this)">更新</button>
+                </td>
+            </tr>
+            <!-- 可以根据需要手动复制更多行 -->
+        </tbody>
+    </table>
+    
+    <button class="btn btn-export" onclick="exportCSV()">💾 下载今日茶豆结算表</button>
+</div>
+
+<script>
+    function update(btn) {
+        const row = btn.parentElement.parentElement;
+        const scoreEl = row.querySelector('.score');
+        const changeInput = row.querySelector('.change-val');
+        const changeVal = parseInt(changeInput.value) || 0;
+        
+        scoreEl.innerText = parseInt(scoreEl.innerText) + changeVal;
+        changeInput.value = ''; // 清空输入框
+    }
+
+    function exportCSV() {
+        let csv = "\uFEFF玩家,茶豆\n";
+        document.querySelectorAll('#scoreTable tbody tr').forEach(tr => {
+            const name = tr.querySelector('input[type="text"]').value;
+            const score = tr.querySelector('.score').innerText;
+            csv += `${name},${score}\n`;
+        });
+
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.setAttribute("download", `云茗荟茶豆结算_${new Date().toLocaleDateString()}.csv`);
+        link.click();
+    }
+</script>
+
+</body>
+</html>
