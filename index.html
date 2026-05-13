@@ -5,10 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>云茗荟·茶豆智赢榜</title>
     <style>
-        :root { --main-color: #8c6239; --bg-color: #fdfaf5; }
+        :root { --main-color: #8c6239; --bg-color: #fdfaf5; --timer-color: #2d5a27; }
         body { font-family: 'PingFang SC', system-ui; background: var(--bg-color); color: #4a3c31; padding: 15px; margin: 0; }
         .container { max-width: 800px; margin: auto; background: #fff; padding: 20px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
-        h2 { text-align: center; color: var(--main-color); margin-bottom: 20px; border-bottom: 2px solid #d4a373; padding-bottom: 10px; }
+        h2 { text-align: center; color: var(--main-color); margin-bottom: 10px; border-bottom: 2px solid #d4a373; padding-bottom: 10px; }
+        
+        /* 计时器样式 */
+        .timer-box { 
+            text-align: center; 
+            background: #f9f3eb; 
+            padding: 20px; 
+            border-radius: 12px; 
+            margin-bottom: 25px; 
+            border: 1px dashed var(--main-color);
+        }
+        .timer-display { 
+            font-family: 'Courier New', monospace; 
+            font-size: 3.5rem; 
+            font-weight: bold; 
+            color: var(--timer-color); 
+            margin-bottom: 10px;
+            letter-spacing: 2px;
+        }
+        .timer-controls button { 
+            background: white; 
+            border: 1px solid var(--main-color); 
+            color: var(--main-color); 
+            margin: 0 5px; 
+            padding: 8px 20px;
+        }
+        .timer-controls button:hover { background: var(--main-color); color: white; }
+
         table { width: 100%; border-collapse: collapse; }
         th, td { padding: 10px; border-bottom: 1px solid #eee; text-align: center; }
         input { padding: 8px; border: 1px solid #ddd; border-radius: 5px; width: 80%; }
@@ -25,6 +52,16 @@
 
 <div class="container">
     <h2>🍃 云茗荟·茶豆实时榜单</h2>
+
+    <!-- 新增：大计时器板块 -->
+    <div class="timer-box">
+        <div class="timer-display" id="display">00:00:00</div>
+        <div class="timer-controls">
+            <button onclick="startTimer()">开始对局</button>
+            <button onclick="pauseTimer()">暂停</button>
+            <button onclick="resetTimer()">重置</button>
+        </div>
+    </div>
     
     <table id="scoreTable">
         <thead>
@@ -36,18 +73,61 @@
             </tr>
         </thead>
         <tbody id="playerList">
-            <!-- 初始玩家 -->
+            <!-- 初始玩家通过 JS 加载 -->
         </tbody>
     </table>
 
     <div class="controls">
         <button class="btn-add-p" onclick="addPlayer()">+ 添加新玩家</button>
-        <button class="btn-export" onclick="exportCSV()">💾 下载今日茶豆结算表 (.csv)</button>
+        <button class="btn-export" onclick="exportCSV()">💾 下载今日结算表 (.csv)</button>
     </div>
 </div>
 
 <script>
-    // 初始化添加 5 个空位，方便快速录入
+    // --- 计时器逻辑 ---
+    let startTime;
+    let elapsedTime = 0;
+    let timerInterval;
+
+    function timeToString(time) {
+        let diffInHrs = time / 3600000;
+        let hh = Math.floor(diffInHrs);
+
+        let diffInMin = (diffInHrs - hh) * 60;
+        let mm = Math.floor(diffInMin);
+
+        let diffInSec = (diffInMin - mm) * 60;
+        let ss = Math.floor(diffInSec);
+
+        let formattedHH = hh.toString().padStart(2, "0");
+        let formattedMM = mm.toString().padStart(2, "0");
+        let formattedSS = ss.toString().padStart(2, "0");
+
+        return `${formattedHH}:${formattedMM}:${formattedSS}`;
+    }
+
+    function startTimer() {
+        if (timerInterval) return; // 防止重复点击
+        startTime = Date.now() - elapsedTime;
+        timerInterval = setInterval(function printTime() {
+            elapsedTime = Date.now() - startTime;
+            document.getElementById("display").innerHTML = timeToString(elapsedTime);
+        }, 1000);
+    }
+
+    function pauseTimer() {
+        clearInterval(timerInterval);
+        timerInterval = null;
+    }
+
+    function resetTimer() {
+        clearInterval(timerInterval);
+        timerInterval = null;
+        elapsedTime = 0;
+        document.getElementById("display").innerHTML = "00:00:00";
+    }
+
+    // --- 原有玩家逻辑 ---
     window.onload = () => { for(let i=0; i<5; i++) addPlayer(); };
 
     function addPlayer() {
@@ -75,12 +155,16 @@
     }
 
     function exportCSV() {
-        let csv = "\uFEFF玩家,茶豆,结算时间\n";
+        let csv = "\uFEFF玩家,茶豆,结算时间,对局耗时\n";
         const time = new Date().toLocaleString();
+        const duration = document.getElementById("display").innerText;
         document.querySelectorAll('#playerList tr').forEach(tr => {
-            const name = tr.querySelector('input[type="text"]').value || "未命名玩家";
-            const score = tr.querySelector('.score').innerText;
-            csv += `${name},${score},${time}\n`;
+            const nameInput = tr.querySelector('input[type="text"]');
+            if(nameInput) {
+                const name = nameInput.value || "未命名玩家";
+                const score = tr.querySelector('.score').innerText;
+                csv += `${name},${score},${time},${duration}\n`;
+            }
         });
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement("a");
